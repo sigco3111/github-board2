@@ -19,12 +19,13 @@ export const setGitHubToken = (token: string) => {
   }
   
   // 토큰 형식 검증 (간단한 검증)
-  const tokenRegex = /^(ghp_|github_pat_)[a-zA-Z0-9_-]{10,}/;
+  // GitHub 토큰 형식이 다양해질 수 있으므로 검증을 완화합니다
+  const tokenRegex = /^([a-zA-Z0-9_-]{10,})/;
   if (!tokenRegex.test(token)) {
-    console.warn('토큰 형식이 일반적인 GitHub 토큰 형식과 다릅니다. (ghp_ 또는 github_pat_ 접두사 없음)');
+    console.warn('토큰 형식이 유효하지 않을 수 있습니다. 최소 10자 이상이어야 합니다.');
   }
   
-  console.log(`토큰 설정 (길이: ${token.length}, 접두사: ${token.substring(0, 4)}...)`);
+  console.log(`토큰 설정 (길이: ${token.length})`);
   
   // 토큰 설정
   GITHUB_TOKEN = token;
@@ -40,38 +41,52 @@ export const setGitHubToken = (token: string) => {
   cache.clear();
   console.log('API 캐시가 초기화되었습니다.');
   
-  // 테스트 요청으로 토큰 유효성 확인
-  fetch(`${API_BASE_URL}/rate_limit`, {
-    headers: {
-      'Authorization': `token ${GITHUB_TOKEN}`,
-      'User-Agent': 'GitHub-Dashboard-App/1.0',
-      'Accept': 'application/vnd.github.v3+json'
-    }
-  })
-  .then(async response => {
-    if (response.ok) {
-      const data = await response.json();
-      console.log('토큰 유효성 확인 성공:', data.resources.core);
-      console.log(`시간당 최대 요청 수: ${data.resources.core.limit}`);
-      console.log(`남은 요청 수: ${data.resources.core.remaining}`);
-      
-      remainingRequests = data.resources.core.remaining;
-      resetTime = data.resources.core.reset * 1000;
-      
-      // 결과 알림 (로그로만 출력)
-      if (data.resources.core.limit >= 5000) {
-        console.log('✅ 토큰이 성공적으로 적용되었습니다. 이제 시간당 최대 5,000개의 요청을 할 수 있습니다.');
-      } else {
-        console.warn('⚠️ 토큰이 적용되었지만, 요청 한도가 예상보다 낮습니다:', data.resources.core.limit);
+  // 토큰 유효성 확인 요청 수정
+  try {
+    // 테스트 요청으로 토큰 유효성 확인
+    fetch(`${API_BASE_URL}/rate_limit`, {
+      headers: {
+        'Authorization': `token ${GITHUB_TOKEN}`,
+        'User-Agent': 'GitHub-Dashboard-App/1.0',
+        'Accept': 'application/vnd.github.v3+json'
       }
-    } else {
-      const errorText = await response.text();
-      console.error('토큰 유효성 확인 실패:', response.status, errorText);
-    }
-  })
-  .catch(error => {
-    console.error('토큰 유효성 확인 중 오류 발생:', error);
-  });
+    })
+    .then(async response => {
+      if (response.ok) {
+        const data = await response.json();
+        console.log('토큰 유효성 확인 성공');
+        
+        if (data && data.resources && data.resources.core) {
+          console.log(`시간당 최대 요청 수: ${data.resources.core.limit}`);
+          console.log(`남은 요청 수: ${data.resources.core.remaining}`);
+          
+          remainingRequests = data.resources.core.remaining;
+          resetTime = data.resources.core.reset * 1000;
+          
+          // 결과 알림 (로그로만 출력)
+          if (data.resources.core.limit >= 5000) {
+            console.log('✅ 토큰이 성공적으로 적용되었습니다. 이제 시간당 최대 5,000개의 요청을 할 수 있습니다.');
+          } else {
+            console.warn('⚠️ 토큰이 적용되었지만, 요청 한도가 예상보다 낮습니다:', data.resources.core.limit);
+          }
+        } else {
+          console.warn('⚠️ 토큰이 적용되었지만, API 응답 형식이 예상과 다릅니다.');
+        }
+      } else {
+        try {
+          const errorText = await response.text();
+          console.error('토큰 유효성 확인 실패:', response.status, errorText);
+        } catch (e) {
+          console.error('토큰 유효성 확인 실패:', response.status);
+        }
+      }
+    })
+    .catch(error => {
+      console.error('토큰 유효성 확인 중 오류 발생:', error.message || '알 수 없는 오류');
+    });
+  } catch (error) {
+    console.error('토큰 유효성 확인 요청 생성 중 오류 발생:', error);
+  }
 };
 
 // Simple in-memory cache for API promises
@@ -214,16 +229,15 @@ const cachedRequest = (url: string, options?: RequestInit): Promise<any> => {
     const executeRequest = () => {
       // 요청 전에 사용자 에이전트 헤더와 캐시 방지 헤더 추가
       const enhancedOptions = {
-                        ...options,
-                        headers: {
-                          ...options?.headers,
-                          'User-Agent': 'GitHub-Dashboard-App/1.0',
-                          'Accept': 'application/vnd.github.v3+json',
-                          'Cache-Control': 'no-cache',
-                          // 토큰이 있는 경우에만 Authorization 헤더 추가
-                          ...(GITHUB_TOKEN ? { 'Authorization': `token ${GITHUB_TOKEN}` } : {})
-                        }
-                      };
+        ...options,
+        headers: {
+          ...options?.headers,
+          'User-Agent': 'GitHub-Dashboard-App/1.0',
+          'Accept': 'application/vnd.github.v3+json',
+          // 토큰이 있는 경우에만 Authorization 헤더 추가
+          ...(GITHUB_TOKEN ? { 'Authorization': `token ${GITHUB_TOKEN}` } : {})
+        }
+      };
       
       // 403 에러가 너무 많이 발생하면 요청 지연
       if (forbiddenErrorCount >= MAX_FORBIDDEN_ERRORS) {
@@ -238,128 +252,146 @@ const cachedRequest = (url: string, options?: RequestInit): Promise<any> => {
         }
       }
       
-      fetch(url, enhancedOptions)
-        .then(async (response) => {
-          // GitHub API 속도 제한 정보 추출
-          const rateLimitRemaining = response.headers.get('X-RateLimit-Remaining');
-          const rateLimitReset = response.headers.get('X-RateLimit-Reset');
-          
-          if (rateLimitRemaining) {
-            remainingRequests = parseInt(rateLimitRemaining, 10);
-            // 로그 제거로 성능 향상
-          }
-          
-          if (rateLimitReset) {
-            resetTime = parseInt(rateLimitReset, 10) * 1000;
-            // 로그 제거로 성능 향상
-          }
-          
-          if (response.status === 204) { // No Content
-            return [];
-          }
-          
-          if (response.status === 403) {
-            // Forbidden 에러 카운트 증가 및 시간 기록
-            forbiddenErrorCount++;
-            lastForbiddenErrorTime = Date.now();
+      try {
+        fetch(url, enhancedOptions)
+          .then(async (response) => {
+            // GitHub API 속도 제한 정보 추출
+            const rateLimitRemaining = response.headers.get('X-RateLimit-Remaining');
+            const rateLimitReset = response.headers.get('X-RateLimit-Reset');
             
-            if (remainingRequests === 0) {
-              // 속도 제한에 도달한 경우
-              const waitTime = Math.max(0, resetTime - Date.now());
-              console.warn(`API 속도 제한 도달. ${Math.ceil(waitTime / 1000)}초 후 리셋됩니다.`);
+            if (rateLimitRemaining) {
+              remainingRequests = parseInt(rateLimitRemaining, 10);
+            }
+            
+            if (rateLimitReset) {
+              resetTime = parseInt(rateLimitReset, 10) * 1000;
+            }
+            
+            if (response.status === 204) { // No Content
+              return [];
+            }
+            
+            if (response.status === 403) {
+              // Forbidden 에러 카운트 증가 및 시간 기록
+              forbiddenErrorCount++;
+              lastForbiddenErrorTime = Date.now();
               
-              const error = new Error(`API rate limit exceeded. Resets in ${Math.ceil(waitTime / 1000)} seconds.`);
-              cache.delete(cacheKey);
-              throw error;
-            } else {
-              // 다른 이유로 인한 403 오류 (IP 차단, 인증 문제 등)
-              console.warn(`403 Forbidden 오류 발생 (${forbiddenErrorCount}번째). 접근이 거부되었습니다.`);
-              
-              // 헤더 정보 로깅
-              console.log('응답 헤더:', [...response.headers.entries()]);
-              
-              const retryAfter = response.headers.get('Retry-After');
-              // 기본 지연 시간 증가 (API 속도 제한 오류 방지)
-              let retryDelay = forbiddenErrorCount * 10000; 
-              
-              if (retryAfter) {
-                // 서버 요청 지연 시간 그대로 사용 (안정성 강화)
-                retryDelay = parseInt(retryAfter, 10) * 1000;
-                console.log(`서버에서 요청한 재시도 지연 시간: ${retryDelay}ms`);
+              if (remainingRequests === 0) {
+                // 속도 제한에 도달한 경우
+                const waitTime = Math.max(0, resetTime - Date.now());
+                console.warn(`API 속도 제한 도달. ${Math.ceil(waitTime / 1000)}초 후 리셋됩니다.`);
+                
+                const error = new Error(`API rate limit exceeded. Resets in ${Math.ceil(waitTime / 1000)} seconds.`);
+                cache.delete(cacheKey);
+                throw error;
+              } else {
+                // 다른 이유로 인한 403 오류 (IP 차단, 인증 문제 등)
+                console.warn(`403 Forbidden 오류 발생 (${forbiddenErrorCount}번째). 접근이 거부되었습니다.`);
+                
+                // 헤더 정보 로깅
+                console.log('응답 헤더:', [...response.headers.entries()]);
+                
+                const retryAfter = response.headers.get('Retry-After');
+                // 기본 지연 시간 증가 (API 속도 제한 오류 방지)
+                let retryDelay = forbiddenErrorCount * 10000; 
+                
+                if (retryAfter) {
+                  // 서버 요청 지연 시간 그대로 사용 (안정성 강화)
+                  retryDelay = parseInt(retryAfter, 10) * 1000;
+                  console.log(`서버에서 요청한 재시도 지연 시간: ${retryDelay}ms`);
+                }
+                
+                const error = new Error(`GitHub API 접근이 거부되었습니다 (403 Forbidden). ${Math.ceil(retryDelay / 1000)}초 후 자동 재시도합니다.`);
+                cache.delete(cacheKey);
+                
+                // 에러 객체에 재시도 지연 시간 추가
+                (error as any).retryDelay = retryDelay;
+                throw error;
+              }
+            }
+            
+            if (!response.ok) {
+              // 요청 실패 시 캐시에서 제거
+              let errorMessage = response.statusText;
+              try {
+                const errorData = await response.json();
+                errorMessage = errorData.message || errorMessage;
+              } catch (e) {
+                // JSON 파싱 실패 시 기본 메시지 사용
+                try {
+                  // 텍스트로 응답 본문 읽기 시도
+                  const errorText = await response.text();
+                  if (errorText) {
+                    errorMessage = `${errorMessage}: ${errorText}`;
+                  }
+                } catch (textError) {
+                  // 텍스트 읽기 실패 시 무시
+                }
               }
               
-              const error = new Error(`GitHub API 접근이 거부되었습니다 (403 Forbidden). ${Math.ceil(retryDelay / 1000)}초 후 자동 재시도합니다.`);
               cache.delete(cacheKey);
-              
-              // 에러 객체에 재시도 지연 시간 추가
-              (error as any).retryDelay = retryDelay;
-              throw error;
+              throw new Error(`HTTP Error: ${response.status} - ${errorMessage}`);
             }
-          }
-          
-          if (!response.ok) {
-            // 요청 실패 시 캐시에서 제거
-            let errorMessage = response.statusText;
+            
+            // 성공적인 응답이면 Forbidden 에러 카운트 감소
+            if (forbiddenErrorCount > 0) {
+              forbiddenErrorCount = Math.max(0, forbiddenErrorCount - 1);
+            }
+            
             try {
-              const errorData = await response.json();
-              errorMessage = errorData.message || errorMessage;
+              return response.json();
             } catch (e) {
-              // JSON 파싱 실패 시 기본 메시지 사용
+              console.warn('JSON 파싱 실패, 텍스트 응답 반환:', e);
+              return response.text();
+            }
+          })
+          .then(data => {
+            // 캐시 만료 시간 추가
+            if (data && typeof data === 'object') {
+              Object.defineProperty(data, '_timestamp', {
+                value: Date.now(),
+                enumerable: false
+              });
+            }
+            resolve(data);
+          })
+          .catch(error => {
+            // 오류 발생 시 캐시에서 제거
+            cache.delete(cacheKey);
+            console.error(`API 요청 실패 (${url}):`, error.message || error);
+            
+            // 속도 제한 오류인 경우 대기열에 다시 추가
+            if (error.message && error.message.includes('rate limit exceeded')) {
+              const retryRequest = () => {
+                const retryPromise = cachedRequest(url, options);
+                retryPromise.then(resolve).catch(reject);
+              };
+              
+              requestQueue.push(retryRequest);
+              processQueue();
+              return;
             }
             
-            cache.delete(cacheKey);
-            throw new Error(`HTTP Error: ${response.status} - ${errorMessage}`);
-          }
-          
-          // 성공적인 응답이면 Forbidden 에러 카운트 감소
-          if (forbiddenErrorCount > 0) {
-            forbiddenErrorCount = Math.max(0, forbiddenErrorCount - 1);
-          }
-          
-          return response.json();
-        })
-        .then(data => {
-          // 캐시 만료 시간 추가
-          if (data && typeof data === 'object') {
-            Object.defineProperty(data, '_timestamp', {
-              value: Date.now(),
-              enumerable: false
-            });
-          }
-          resolve(data);
-        })
-        .catch(error => {
-          // 오류 발생 시 캐시에서 제거
-          cache.delete(cacheKey);
-          console.error(`API 요청 실패 (${url}):`, error);
-          
-          // 속도 제한 오류인 경우 대기열에 다시 추가
-          if (error.message && error.message.includes('rate limit exceeded')) {
-            const retryRequest = () => {
-              const retryPromise = cachedRequest(url, options);
-              retryPromise.then(resolve).catch(reject);
-            };
+            // Forbidden 오류인 경우 더 긴 지연 후 재시도 (API 속도 제한 오류 방지)
+            if (error.message && error.message.includes('Forbidden')) {
+              const retryDelay = (error as any).retryDelay || 30000; // 안정성을 위해 30초로 설정
+              console.warn(`Forbidden 오류, ${Math.ceil(retryDelay / 1000)}초 후 자동 재시도합니다.`);
+              
+              setTimeout(() => {
+                const retryPromise = cachedRequest(url, options);
+                retryPromise.then(resolve).catch(reject);
+              }, retryDelay);
+              return;
+            }
             
-            requestQueue.push(retryRequest);
-            processQueue();
-            return;
-          }
-          
-          // Forbidden 오류인 경우 더 긴 지연 후 재시도 (API 속도 제한 오류 방지)
-          if (error.message && error.message.includes('Forbidden')) {
-            const retryDelay = (error as any).retryDelay || 30000; // 안정성을 위해 30초로 설정
-            console.warn(`Forbidden 오류, ${Math.ceil(retryDelay / 1000)}초 후 자동 재시도합니다.`);
-            
-            setTimeout(() => {
-              const retryPromise = cachedRequest(url, options);
-              retryPromise.then(resolve).catch(reject);
-            }, retryDelay);
-            return;
-          }
-          
-          // 그 외 오류는 그대로 반환
-          reject(new Error(`요청 실패: ${error.message || '네트워크 오류'}`));
-        });
+            // 그 외 오류는 그대로 반환
+            reject(new Error(`요청 실패: ${error.message || '네트워크 오류'}`));
+          });
+      } catch (fetchError) {
+        console.error('fetch 호출 자체에서 오류 발생:', fetchError);
+        cache.delete(cacheKey);
+        reject(new Error(`fetch 호출 실패: ${fetchError.message || '알 수 없는 오류'}`));
+      }
     };
 
     // 요청을 대기열에 추가
