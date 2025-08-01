@@ -1,13 +1,13 @@
 {
   "version": 2,
-  "routes": [
+  "rewrites": [
     {
-      "src": "/api/github/(.*)",
-      "dest": "/api/github/[...path].js"
+      "source": "/api/github/:path*",
+      "destination": "/api/github/[...path].js"
     },
     {
-      "src": "/(.*)",
-      "dest": "/index.html"
+      "source": "/(.*)",
+      "destination": "/index.html"
     }
   ],
   "functions": {
